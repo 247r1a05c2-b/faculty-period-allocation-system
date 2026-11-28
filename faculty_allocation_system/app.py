@@ -1,11 +1,14 @@
-# app.py - Faculty Allocation & Timetable System
+# Faculty Allocation & Timetable System
+import hmac
 import os
-from flask import Flask, redirect, url_for, render_template
+
+from flask import Flask, abort, redirect, url_for, request
 from config import Config
 
 app = Flask(__name__)
 app.config.from_object(Config)
-os.makedirs(app.config.get('EXPORT_FOLDER', 'exports'), exist_ok=True)
+app.config["DEBUG"] = False
+os.makedirs(app.config.get("EXPORT_FOLDER", "exports"), exist_ok=True)
 
 from modules.db import mysql
 mysql.init_app(app)
@@ -17,52 +20,65 @@ app.register_blueprint(auth)
 app.register_blueprint(admin)
 app.register_blueprint(faculty_bp)
 
-@app.route('/')
-def index():
-    return redirect(url_for('auth.login'))
 
-@app.route('/health')
+@app.route("/")
+def index():
+    return redirect(url_for("auth.login"))
+
+
+@app.route("/health")
 def health():
     try:
         cur = mysql.connection.cursor()
-        cur.execute('SELECT 1 AS ok')
+        cur.execute("SELECT 1 AS ok")
         cur.fetchone()
         cur.close()
-        return {'status': 'ok', 'database': 'connected'}, 200
-    except Exception as exc:
-        return {'status': 'error', 'database': 'unavailable', 'detail': str(exc)}, 503
+        return {"status": "ok", "database": "connected"}, 200
+    except Exception:
+        return {"status": "error", "database": "unavailable"}, 503
 
-@app.route('/setup')
+
+@app.route("/setup", methods=["POST"])
 def setup():
+    """One-time admin bootstrap; disabled unless deployment secrets are configured."""
+    setup_token = os.environ.get("SETUP_TOKEN", "")
+    admin_username = os.environ.get("INITIAL_ADMIN_USERNAME", "").strip()
+    admin_password = os.environ.get("INITIAL_ADMIN_PASSWORD", "")
+
+    if not setup_token or not admin_username or len(admin_password) < 14:
+        abort(404)
+
+    supplied_token = request.form.get("token", "")
+    if not hmac.compare_digest(supplied_token, setup_token):
+        abort(404)
+
     from werkzeug.security import generate_password_hash
+
+    cur = mysql.connection.cursor()
     try:
-        cur = mysql.connection.cursor()
-        cur.execute('SELECT COUNT(*) AS cnt FROM users')
-        count = cur.fetchone()['cnt']
-        if count > 0:
-            cur.close()
-            return render_template('setup_done.html', message='Setup already complete! Users exist.', already_done=True)
+        cur.execute("SELECT COUNT(*) AS cnt FROM users")
+        count = cur.fetchone()["cnt"]
+        if count:
+            mysql.connection.rollback()
+            return {"status": "already_initialized"}, 409
 
-        admin_hash = generate_password_hash('admin123')
-        cur.execute("INSERT INTO users (username, password_hash, role) VALUES (%s, %s, 'admin') RETURNING id", ('admin', admin_hash))
-
-        fac_hash = generate_password_hash('faculty123')
-        faculty_data = [
-            ('faculty1', 'Dr. Priya Sharma', 'priya.sharma@college.edu', 'Computer Science', 8, 8, 'Mon,Tue,Wed,Thu,Fri'),
-            ('faculty2', 'Prof. Raj Kumar', 'raj.kumar@college.edu', 'Computer Science', 5, 8, 'Mon,Tue,Wed,Thu,Fri'),
-            ('faculty3', 'Dr. Anita Patel', 'anita.patel@college.edu', 'Computer Science', 12, 8, 'Mon,Tue,Wed,Thu,Fri'),
-        ]
-        for username, name, email, dept, exp, workload, days in faculty_data:
-            cur.execute("INSERT INTO users (username, password_hash, role) VALUES (%s, %s, 'faculty') RETURNING id", (username, fac_hash))
-            uid = cur.fetchone()['id']
-            cur.execute("""INSERT INTO faculty (user_id, name, email, department, experience_years, max_workload, available_days)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s)""", (uid, name, email, dept, exp, workload, days))
+        cur.execute(
+            "INSERT INTO users (username, password_hash, role) "
+            "VALUES (%s, %s, 'admin')",
+            (admin_username, generate_password_hash(admin_password)),
+        )
         mysql.connection.commit()
-        cur.close()
-        return render_template('setup_done.html', message='Setup complete! All accounts created.', already_done=False)
-    except Exception as e:
+        return {"status": "admin_created", "next": "/login"}, 201
+    except Exception:
         mysql.connection.rollback()
-        return render_template('setup_done.html', message=f'Error: {str(e)}', already_done=False)
+        return {"status": "setup_failed"}, 500
+    finally:
+        cur.close()
 
-if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=int(os.environ.get('PORT', 5001)))
+
+if __name__ == "__main__":
+    app.run(
+        debug=False,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5001)),
+    )
