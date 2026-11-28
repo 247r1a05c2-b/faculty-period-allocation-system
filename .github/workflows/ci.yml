@@ -24,4 +24,5 @@ jobs:
       - name: Import application
         env:
           DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          SECRET_KEY: ci-test-secret-key-not-used-in-production
         run: python -c "from app import app; print(app.url_map)"

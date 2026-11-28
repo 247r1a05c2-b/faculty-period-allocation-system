@@ -1,159 +1,95 @@
-# Faculty Subject Allocation & Timetable Generation System
-### XAMPP + phpMyAdmin Setup Guide
+# Faculty Allocation & Intelligent Timetable Optimization
 
----
+A Flask + PostgreSQL application for managing faculty, subjects and classes, assigning subjects with a transparent weighted scoring heuristic, and generating weekly timetables with Google OR-Tools CP-SAT.
 
-## Step-by-Step Setup (Windows with XAMPP)
+## Current capabilities
 
-### Step 1 — Install XAMPP
-Download from: https://www.apachefriends.org/download.html  
-Install and open **XAMPP Control Panel** → Start **MySQL** (and Apache if needed).
+- Admin and faculty login with Werkzeug password hashing
+- Faculty profiles, availability, preferences and workload limits
+- Subject-to-faculty allocation using preference, experience and workload scoring
+- Constraint-based weekly timetable generation
+- Faculty/class clash prevention and availability constraints
+- PDF and Excel timetable exports
+- PostgreSQL connection through `DATABASE_URL`
 
----
+> The allocation step is a deterministic weighted scoring heuristic, not a trained machine-learning model. Timetable generation is an OR-Tools constraint solver.
 
-### Step 2 — Import SQL into phpMyAdmin
+## Local setup
 
-1. Open browser → go to **http://localhost/phpmyadmin**
-2. On the left panel, click **"New"**
-3. Type database name: **`faculty_db`** → click **Create**
-4. Click the **`faculty_db`** database (now selected on left)
-5. Click the **"Import"** tab at the top
-6. Click **"Choose File"** → select `database/schema.sql` from this folder
-7. Scroll down → click **"Go"**
-8. You should see: **"Import has been successfully finished"**
-
----
-
-### Step 3 — Install Anaconda & Create Environment
-
-Open **Anaconda Prompt** and run:
+1. Create a PostgreSQL database and apply `faculty_allocation_system/database/schema.sql`.
+2. Create a virtual environment and install dependencies:
 
 ```bash
-conda create -n faculty_env python=3.10 -y
-conda activate faculty_env
+cd faculty_allocation_system
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
----
+3. Configure environment variables (never commit real values):
 
-### Step 4 — Install Python Packages
+```env
+SECRET_KEY=<long-random-secret>
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require
+PORT=5001
+```
+
+4. Start the app:
 
 ```bash
-conda install -c conda-forge mysqlclient -y
-pip install Flask Flask-MySQLdb Werkzeug pandas openpyxl reportlab ortools PyMySQL
-```
-
----
-
-### Step 5 — Check config.py
-
-Open `config.py` — XAMPP defaults are already set:
-```python
-MYSQL_HOST     = 'localhost'
-MYSQL_USER     = 'root'
-MYSQL_PASSWORD = ''        # XAMPP default = blank password
-MYSQL_DB       = 'faculty_db'
-```
-If you set a MySQL password in XAMPP, change `MYSQL_PASSWORD` accordingly.
-
----
-
-### Step 6 — Run the App
-
-```bash
-cd C:\path\to\faculty_allocation_system
 python app.py
 ```
 
----
+Open `http://localhost:5001`. The health endpoint is `/health`.
 
-### Step 7 — First-Time Setup (IMPORTANT — do this once)
+## One-time administrator bootstrap
 
-Open browser → go to: **http://localhost:5001/setup**
+There are no built-in demo accounts or default passwords. The setup endpoint is disabled unless all of these server-side variables are configured:
 
-This page creates all user accounts (admin + 3 faculty).  
-You will see a table with login credentials.
+- `SETUP_TOKEN`: a long, random one-time token
+- `INITIAL_ADMIN_USERNAME`: desired administrator username
+- `INITIAL_ADMIN_PASSWORD`: strong password of at least 14 characters
 
----
+Submit the token once using an HTTPS POST:
 
-### Step 8 — Login
-
-Go to: **http://localhost:5001**
-
-| Role    | Username | Password    |
-|---------|----------|-------------|
-| Admin   | admin    | admin123    |
-| Faculty | faculty1 | faculty123  |
-| Faculty | faculty2 | faculty123  |
-| Faculty | faculty3 | faculty123  |
-
----
-
-## How to Use
-
-### Admin Workflow:
-1. Log in as **admin**
-2. Go to **Faculty** — view/add faculty members
-3. Go to **Subjects** — view/add subjects  
-4. Go to **Classes** — view/add class groups
-5. Log in as faculty → set preferences (or skip — allocation works without preferences too)
-6. Admin → **Allocation** → click **Run Allocation** (AI scoring)
-7. Admin → **Timetable** → click **Generate Timetable** (OR-Tools)
-8. Export as PDF or Excel
-
-### Faculty Workflow:
-1. Log in as **faculty1/2/3**
-2. Go to **Preferences** → select 3 preferred subjects
-3. Update experience, workload, available days
-4. After admin generates timetable, view **My Timetable**
-
----
-
-## Folder Structure
-
-```
-faculty_allocation_system/
-├── app.py                  ← Run this file
-├── config.py               ← XAMPP database settings
-├── requirements.txt
-├── database/
-│   └── schema.sql          ← Import this into phpMyAdmin
-├── modules/
-│   ├── db.py               ← MySQL connection
-│   ├── auth.py             ← Login/logout
-│   ├── admin_routes.py     ← Admin pages
-│   ├── faculty_routes.py   ← Faculty pages
-│   ├── allocation.py       ← AI scoring algorithm
-│   ├── timetable.py        ← OR-Tools scheduler
-│   └── export.py           ← PDF + Excel export
-├── templates/
-│   ├── login.html
-│   ├── setup_done.html     ← First-run setup result page
-│   ├── base.html           ← Sidebar layout
-│   ├── admin/              ← 7 admin page templates
-│   └── faculty/            ← 3 faculty page templates
-└── static/
-    ├── css/style.css
-    └── js/main.js
+```bash
+curl -X POST https://YOUR-DOMAIN/setup \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data-urlencode "token=$SETUP_TOKEN"
 ```
 
----
+The endpoint creates only the administrator and returns HTTP 409 if any user already exists. After successful initialization, remove `SETUP_TOKEN`, `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD` from the hosting environment. Add faculty accounts through the authenticated admin dashboard.
 
-## Troubleshooting
+If this application was previously initialized using the old sample credentials, changing the code does not rotate existing database passwords. Log in with the existing administrator, change the password, and remove any unused demo accounts before exposing the deployment.
 
-**`Access denied for user 'root'@'localhost'`**  
-→ Open `config.py`, set `MYSQL_PASSWORD = 'your_xampp_mysql_password'`
+## Deploy on Vercel
 
-**`Unknown database 'faculty_db'`**  
-→ You haven't imported `schema.sql` yet — follow Step 2 above.
+The repository includes a Vercel Python entry point at `api/index.py`. Configure these Vercel project environment variables for the Production environment:
 
-**`ModuleNotFoundError: flask_mysqldb`**  
-→ Run: `conda install -c conda-forge mysqlclient -y` then `pip install Flask-MySQLdb`
+- `SECRET_KEY`
+- `DATABASE_URL`
 
-**`/setup says "Error: Table users doesn't exist"`**  
-→ The SQL import didn't work. Redo Step 2 carefully.
+For first-time initialization only, temporarily configure `SETUP_TOKEN`, `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD`, call the one-time HTTPS POST above, then remove the three bootstrap variables and redeploy. Confirm `/health` returns HTTP 200 before using the app.
 
-**Port 5001 in use**  
-→ Change `port=5001` to `port=5002` in `app.py`
+Vercel's writable filesystem is temporary. Export files written under `/tmp` are not durable across invocations; download exports immediately. PostgreSQL is the persistent data store.
 
-**Timetable solver fails**  
-→ Reduce `weekly_hours` to 2 for each subject in the Subjects page, then re-run.
+## Security and privacy
+
+- No hard-coded administrator/faculty credentials.
+- No public GET endpoint that creates accounts.
+- Bootstrap is disabled unless server-side secrets are configured and accepts only a matching token.
+- Production session signing requires `SECRET_KEY`; secure cookie flags are enabled on hosted production platforms.
+- Health responses do not expose database exception details.
+- Do not upload real student/faculty personal information to a public demo database.
+
+## Important limitations
+
+- Timetable feasibility depends on faculty availability, weekly subject hours, class count and the configured time slots.
+- The solver reports infeasibility rather than guaranteeing a schedule for every input.
+- Room identifiers are generated by the current scheduling module; configure actual room inventory before institutional use.
+- Validate the generated timetable with department staff before operational use.
+
+## Tech stack
+
+Python · Flask · PostgreSQL · Google OR-Tools CP-SAT · Pandas · ReportLab · OpenPyXL · Gunicorn
